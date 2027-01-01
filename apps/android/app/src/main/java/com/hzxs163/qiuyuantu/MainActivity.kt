@@ -483,44 +483,71 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 转 GIF 前选时长 / 帧率 / 宽度，控制产物体积。 */
+    /** 转 GIF 前选时间区域 / 帧率 / 宽度，控制产物体积。 */
     private fun showGifOptions() {
         val ctx = this
         val wrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 16, 40, 0)
         }
-        val durations = listOf("3 秒", "5 秒", "10 秒", "全部")
-        val fpses = listOf("12 fps", "15 fps", "24 fps")
-        val widths = listOf("480 px", "720 px")
 
-        fun spinner(values: List<String>): Spinner {
-            val s = Spinner(ctx)
-            s.adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, values)
-            return s
+        fun label(t: String) = TextView(ctx).apply { text = t; textSize = 13f }
+        fun field(def: String): EditText = EditText(ctx).apply { setText(def) }
+
+        val startInput = field("0:00")
+        val endInput = field("0:10")
+        val fpsInput = field("12").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val widths = listOf("原始尺寸", "480 px", "720 px", "1080 px")
+        val widthSpin = Spinner(ctx).apply {
+            adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, widths)
         }
-        val durSpin = spinner(durations)
-        val fpsSpin = spinner(fpses)
-        val wSpin = spinner(widths)
 
-        wrap.addView(TextView(ctx).apply { text = "时长"; textSize = 13f })
-        wrap.addView(durSpin)
-        wrap.addView(TextView(ctx).apply { text = "帧率"; textSize = 13f })
-        wrap.addView(fpsSpin)
-        wrap.addView(TextView(ctx).apply { text = "宽度"; textSize = 13f })
-        wrap.addView(wSpin)
+        wrap.addView(label("开始时间（如 2:12）"))
+        wrap.addView(startInput)
+        wrap.addView(label("结束时间（如 2:18）"))
+        wrap.addView(endInput)
+        wrap.addView(label("帧率"))
+        wrap.addView(fpsInput)
+        wrap.addView(label("宽度"))
+        wrap.addView(widthSpin)
 
         AlertDialog.Builder(ctx)
             .setTitle("转 GIF")
             .setView(wrap)
             .setPositiveButton("开始转换") { _, _ ->
-                val dur = durations[durSpin.selectedItemPosition]
-                val fps = fpses[fpsSpin.selectedItemPosition].removeSuffix(" fps").toIntOrNull()
-                val width = widths[wSpin.selectedItemPosition].removeSuffix(" px").toIntOrNull()
-                val end = if (dur == "全部") null else dur.removeSuffix(" 秒").toDoubleOrNull()
-                startConvert("gif", 0.0, end, fps, width)
+                val start = parseTime(startInput.text.toString())
+                val end = parseTime(endInput.text.toString())
+                if (start == null || end == null || start >= end) {
+                    toast("时间区域无效：开始要小于结束")
+                    return@setPositiveButton
+                }
+                val fps = fpsInput.text.toString().toIntOrNull()
+                val width = when (widthSpin.selectedItemPosition) {
+                    0 -> null
+                    1 -> 480
+                    2 -> 720
+                    else -> 1080
+                }
+                startConvert("gif", start, end, fps, width)
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    /** 解析 m:ss / h:mm:ss / 纯秒。 */
+    private fun parseTime(s: String): Double? {
+        val t = s.trim()
+        if (t.isEmpty()) return null
+        return if (t.contains(':')) {
+            val parts = t.split(':').mapNotNull { it.toDoubleOrNull() }
+            when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> null
+            }
+        } else {
+            t.toDoubleOrNull()
+        }
     }
 
     private suspend fun pollJob(jobId: String) = withContext(Dispatchers.IO) {
