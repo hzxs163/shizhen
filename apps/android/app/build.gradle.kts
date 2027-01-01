@@ -1,7 +1,19 @@
+import java.util.Base64
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+fun readVersionProps(): Properties {
+    val p = Properties()
+    val f = rootProject.file("version.properties")
+    if (f.exists()) f.inputStream().use { p.load(it) }
+    return p
+}
+
+val versionProps = readVersionProps()
 
 android {
     namespace = "com.hzxs163.qiuyuantu"
@@ -11,13 +23,34 @@ android {
         applicationId = "com.hzxs163.qiuyuantu"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = versionProps.getProperty("VERSION_CODE", "1").toInt()
+        versionName = versionProps.getProperty("VERSION_NAME", "1.0.0")
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksB64 = System.getenv("QY_KEYSTORE_BASE64")
+            if (!ksB64.isNullOrBlank()) {
+                val ksFile = File(System.getProperty("java.io.tmpdir"), "qiuyuantu-release.keystore")
+                ksFile.writeBytes(Base64.getDecoder().decode(ksB64))
+                storeFile = ksFile
+                storePassword = System.getenv("QY_KEY_STORE_PASSWORD")
+                keyAlias = System.getenv("QY_KEY_ALIAS")
+                keyPassword = System.getenv("QY_KEY_PASSWORD")
+            } else {
+                // 本地无密钥时退回 debug 签名，保证 assembleRelease 仍能产出可安装包
+                storeFile = File(System.getProperty("user.home"), ".android/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
