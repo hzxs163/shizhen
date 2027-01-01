@@ -496,7 +496,10 @@ class MainActivity : AppCompatActivity() {
 
         val startInput = field("0:00")
         val endInput = field("0:10")
-        val fpsInput = field("12").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val fpses = listOf("12 fps", "15 fps", "24 fps", "30 fps")
+        val fpsSpin = Spinner(ctx).apply {
+            adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, fpses)
+        }
         val widths = listOf("原始尺寸", "480 px", "720 px", "1080 px")
         val widthSpin = Spinner(ctx).apply {
             adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, widths)
@@ -507,7 +510,7 @@ class MainActivity : AppCompatActivity() {
         wrap.addView(label("结束时间（如 2:18）"))
         wrap.addView(endInput)
         wrap.addView(label("帧率"))
-        wrap.addView(fpsInput)
+        wrap.addView(fpsSpin)
         wrap.addView(label("宽度"))
         wrap.addView(widthSpin)
 
@@ -521,7 +524,7 @@ class MainActivity : AppCompatActivity() {
                     toast("时间区域无效：开始要小于结束")
                     return@setPositiveButton
                 }
-                val fps = fpsInput.text.toString().toIntOrNull()
+                val fps = fpses[fpsSpin.selectedItemPosition].removeSuffix(" fps").toIntOrNull()
                 val width = when (widthSpin.selectedItemPosition) {
                     0 -> null
                     1 -> 480
