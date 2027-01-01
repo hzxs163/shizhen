@@ -2,6 +2,7 @@ package com.hzxs163.qiuyuantu
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,6 +13,7 @@ import android.os.Environment
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.GridLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -301,8 +303,8 @@ class MainActivity : AppCompatActivity() {
 
         r.images.forEachIndexed { i, img ->
             val iv = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, 480)
-                setPadding(0, 16, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(-1, 240)
+                setPadding(0, 8, 0, 0)
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             resultBox.addView(iv)
@@ -326,25 +328,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (r.hasVideo) {
-            val vv = VideoView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, 480)
+            // 封面缩略图 + 点按全屏播放
+            r.coverUrl?.let { cover ->
+                val iv = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, 200)
+                    setPadding(0, 8, 0, 0)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                resultBox.addView(iv)
+                Glide.with(this).load(Api.signedProxyUrl(cover, r.sig)).into(iv)
+                iv.setOnClickListener { playFullscreen(Api.signedProxyUrl(r.videoUrl!!, r.sig)) }
             }
-            resultBox.addView(vv)
-            vv.setVideoURI(Uri.parse(Api.signedProxyUrl(r.videoUrl!!, r.sig)))
 
-            // 不自动播放，由用户点播放
-            addButton("播放视频") { vv.start() }
+            addButton("播放视频") { playFullscreen(Api.signedProxyUrl(r.videoUrl!!, r.sig)) }
 
             // 三个转换按钮放在同一行
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 16 }
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
             }
             listOf("转 GIF", "转 实况照片", "转 动态照片").forEach { label ->
                 val b = Button(this).apply {
                     text = label
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                        marginEnd = 12
+                        marginEnd = 8
                     }
                 }
                 b.setOnClickListener { startConvert(label.removePrefix("转 ").trim()) }
@@ -353,15 +360,34 @@ class MainActivity : AppCompatActivity() {
             resultBox.addView(row)
         }
 
-        r.formats.forEachIndexed { i, f ->
-            addButton("下载 ${f.label}" + (f.filesize?.let { "（${(it / 1024 / 1024)} MB）" } ?: "")) {
-                f.url?.let {
-                    downloadFile(
-                        Api.signedProxyUrl(it, r.sig, download = true),
-                        safeName(r.title, "mp4")
-                    )
-                }
+        // 清晰度按钮两列排布，一行放两个
+        if (r.formats.isNotEmpty()) {
+            val grid = GridLayout(this).apply {
+                columnCount = 2
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
             }
+            r.formats.forEach { f ->
+                val b = Button(this).apply {
+                    text = "下载 ${f.label}" +
+                        (f.filesize?.let { "（${(it / 1024 / 1024)} MB）" } ?: "")
+                    layoutParams = GridLayout.LayoutParams().apply {
+                        width = 0
+                        height = -2
+                        columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                        setMargins(0, 0, 8, 8)
+                    }
+                }
+                b.setOnClickListener {
+                    f.url?.let {
+                        downloadFile(
+                            Api.signedProxyUrl(it, r.sig, download = true),
+                            safeName(r.title, "mp4")
+                        )
+                    }
+                }
+                grid.addView(b)
+            }
+            resultBox.addView(grid)
         }
 
         r.musicUrl?.let {
@@ -369,6 +395,18 @@ class MainActivity : AppCompatActivity() {
                 downloadFile(Api.signedProxyUrl(it, r.sig, download = true), "music.mp3")
             }
         }
+    }
+
+    /** 全屏播放视频。 */
+    private fun playFullscreen(url: String) {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val vv = VideoView(this)
+        dialog.setContentView(vv)
+        dialog.setOnDismissListener { vv.stopPlayback() }
+        vv.setVideoURI(Uri.parse(url))
+        vv.setOnPreparedListener { it.start() }
+        vv.setOnCompletionListener { dialog.dismiss() }
+        dialog.show()
     }
 
     private fun startConvert(format: String) {
@@ -448,15 +486,16 @@ class MainActivity : AppCompatActivity() {
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 4 }
+            setPadding(0, 0, 0, 4)
         }
         val name = TextView(this).apply {
             text = filename
-            textSize = 13f
+            textSize = 12f
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 12 }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 8 }
             max = 100
         }
         val pct = TextView(this).apply { textSize = 12f }
@@ -503,7 +542,7 @@ class MainActivity : AppCompatActivity() {
         resultBox.addView(Button(this).apply {
             this.text = text
             setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 16 }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
         })
     }
 
