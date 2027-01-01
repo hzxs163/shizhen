@@ -113,8 +113,8 @@ object Api {
 
     fun jobPreviewUrl(id: String): String = "$BASE/api/jobs/$id/preview"
 
-    /** Stream a URL to a local file, reporting progress as (downloaded, total). */
-    suspend fun download(url: String, out: java.io.File, onProgress: (Long, Long) -> Unit) =
+    /** Stream a URL into an open stream, reporting progress as (downloaded, total). */
+    suspend fun downloadTo(url: String, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) =
         withContext(Dispatchers.IO) {
             val req = Request.Builder().url(url).get().build()
             client.newCall(req).execute().use { resp ->
@@ -122,7 +122,7 @@ object Api {
                 val body = resp.body ?: throw ApiException("空响应")
                 val total = body.contentLength()
                 body.byteStream().use { input ->
-                    out.outputStream().use { output ->
+                    out.use { output ->
                         val buf = ByteArray(8192)
                         var done = 0L
                         while (true) {

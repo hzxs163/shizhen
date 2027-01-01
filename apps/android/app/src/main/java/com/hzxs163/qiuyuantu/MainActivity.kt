@@ -1,5 +1,8 @@
 package com.hzxs163.qiuyuantu
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,6 +18,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.documentfile.provider.DocumentFile
 import com.bumptech.glide.Glide
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
 
 class MainActivity : AppCompatActivity() {
 
@@ -62,9 +67,20 @@ class MainActivity : AppCompatActivity() {
             parse(url)
         }
 
+        // 粘贴按钮：读取剪贴板填入输入框
         findViewById<Button>(R.id.clearBtn).setOnClickListener {
-            input.setText("")
+            val clip = clipboardText()
+            if (clip.isNullOrBlank()) {
+                toast("剪贴板为空")
+            } else {
+                input.setText(clip.trim())
+                toast("已粘贴剪贴板内容")
+            }
         }
+
+        // 启动时自动把剪贴板内容填进输入框
+        val auto = clipboardText()
+        if (!auto.isNullOrBlank()) input.setText(auto.trim())
 
         findViewById<Button>(R.id.saveDirBtn).setOnClickListener {
             val dir = saveDir.text.toString().trim()
@@ -76,12 +92,40 @@ class MainActivity : AppCompatActivity() {
             toast("已保存存放目录")
         }
 
+        // 点选目录：打开系统目录选择器
+        saveDir.setOnClickListener { pickDirectory() }
+
         intent?.data?.toString()?.let { openUrl ->
             if (openUrl.isNotBlank()) {
                 input.setText(openUrl)
                 parse(openUrl)
             }
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PICK_DIR && resultCode == Activity.RESULT_OK) {
+            data?.data?.let { uri ->
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                prefs.edit().putString("tree_uri", uri.toString()).apply()
+                saveDir.setText(uri.toString())
+                toast("已选择存放目录")
+            }
+        }
+    }
+
+    private fun clipboardText(): CharSequence? {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip: ClipData? = cm.primaryClip
+        return if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this) else null
+    }
+
+    private fun pickDirectory() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_PICK_DIR)
     }
 
     private fun parse(url: String) {
@@ -238,14 +282,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 打开输出流：优先用 SAF 选的目录，其次用输入框里的路径。 */
+    private fun openDownloadStream(filename: String): OutputStream? = try {
+        val treeUriStr = prefs.getString("tree_uri", null)
+        if (!treeUriStr.isNullOrBlank()) {
+            val tree = Uri.parse(treeUriStr)
+            val root = DocumentFile.fromTreeUri(this, tree) ?: return null
+            val df = root.findFile(filename) ?: root.createFile("application/octet-stream", filename)
+            df ?: return null
+            contentResolver.openOutputStream(df.uri)
+        } else {
+            val dir = File(saveDir.text.toString().trim())
+            if (!dir.exists() && !dir.mkdirs()) return null
+            File(dir, filename).outputStream()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     /** Download with an in-app progress row. */
     private fun downloadFile(url: String, filename: String) {
-        val dir = File(saveDir.text.toString().trim())
-        if (!dir.exists() && !dir.mkdirs()) {
-            toast("无法创建目录：${dir.absolutePath}")
+        val stream = openDownloadStream(filename)
+        if (stream == null) {
+            toast("无法打开存放目录，请重新选择")
             return
         }
-        val out = File(dir, filename)
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -268,13 +329,13 @@ class MainActivity : AppCompatActivity() {
 
         CoroutineScope(Dispatchers.Main).launch {
             try {
-                Api.download(url, out) { done, total ->
+                Api.downloadTo(url, stream) { done, total ->
                     val p = if (total > 0) (done * 100 / total).toInt() else -1
                     bar.progress = p.coerceAtLeast(0)
                     pct.text = if (total > 0) "$p%" else "%.1f MB".format(done / 1024.0 / 1024.0)
                 }
                 pct.text = "完成"
-                toast("已保存：${out.absolutePath}")
+                toast("已保存：$filename")
             } catch (e: Exception) {
                 pct.text = "失败"
                 toast("下载失败：${e.message ?: e.javaClass.simpleName}")
@@ -309,4 +370,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        private const val REQUEST_PICK_DIR = 42
+    }
 }

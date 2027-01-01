@@ -30,24 +30,13 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Bump versionCode
+      - name: Read current version
         id: ver
         run: |
           cd apps/android
           source version.properties
-          NEW_CODE=$((VERSION_CODE + 1))
-          echo "version_code=$NEW_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$NEW_CODE/" version.properties
-
-      - name: Commit version bump
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add apps/android/version.properties
-          git commit -m "chore(android): bump versionCode to ${{ steps.ver.outputs.version_code }} [skip ci]" \
-            || echo "nothing to commit"
-          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:main
 
       - name: Grant gradlew
         run: chmod +x ./apps/android/gradlew
@@ -61,9 +50,32 @@ jobs:
           QY_KEY_PASSWORD: ${{ secrets.QY_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
 
+      - name: Rename APK
+        run: |
+          cd apps/android/app/build/outputs/apk/release
+          cp app-release.apk "yuantu-v${{ steps.ver.outputs.version_name }}.apk"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.version_code }}
-          name: Release ${{ steps.ver.outputs.version_name }} (build ${{ steps.ver.outputs.version_code }})
-          files: apps/android/app/build/outputs/apk/release/app-release.apk
+          tag_name: v${{ steps.ver.outputs.version_name }}
+          name: yuantu v${{ steps.ver.outputs.version_name }}
+          files: apps/android/app/build/outputs/apk/release/yuantu-v${{ steps.ver.outputs.version_name }}.apk
+
+      - name: Bump version
+        run: |
+          cd apps/android
+          source version.properties
+          NEW_CODE=$((VERSION_CODE + 1))
+          NEW_NAME=$(echo "$VERSION_NAME" | awk -F. -v OFS=. '{$NF+=1; print}')
+          sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$NEW_CODE/" version.properties
+          sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$NEW_NAME/" version.properties
+
+      - name: Commit version bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add apps/android/version.properties
+          git commit -m "chore(android): bump to v${{ steps.ver.outputs.version_name }} [skip ci]" \
+            || echo "nothing to commit"
+          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:main
