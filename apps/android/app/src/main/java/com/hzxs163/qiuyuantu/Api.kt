@@ -68,8 +68,14 @@ object Api {
             val body = resp.body?.string() ?: throw ApiException("空响应")
             val json = JSONObject(body)
             val data = if (json.has("data") && !json.isNull("data")) json.getJSONObject("data") else json
-            val sourceId = data.optString("source_id", "")
-            if (sourceId.isEmpty()) throw ApiException(data.optString("message", "准备任务未返回 source_id"))
+            var sourceId = data.optString("source_id", "")
+            if (sourceId.isEmpty()) {
+                sourceId = data.optJSONObject("job")?.optString("source_id", "") ?: ""
+            }
+            if (sourceId.isEmpty()) {
+                val msg = data.optString("message", "").ifEmpty { data.optString("detail", "") }
+                throw ApiException(msg.ifEmpty { "准备任务未返回 source_id" })
+            }
             if (data.optBoolean("ready", true)) return@withContext sourceId
             // ready=false 时先等准备任务完成
             val jobId = data.optJSONObject("job")?.optString("id", "") ?: ""
