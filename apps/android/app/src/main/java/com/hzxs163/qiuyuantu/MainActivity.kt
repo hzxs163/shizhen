@@ -1,7 +1,7 @@
 package com.hzxs163.qiuyuantu
 
-import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -30,10 +31,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private lateinit var resultBox: LinearLayout
-    private lateinit var dlManager: DownloadManager
+    private lateinit var saveDir: EditText
 
     private var current: ParseResult? = null
     private var job: Job? = null
+
+    private val prefs by lazy { getPreferences(Context.MODE_PRIVATE) }
+
+    private val defaultDir: File
+        get() = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,7 +49,9 @@ class MainActivity : AppCompatActivity() {
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
         resultBox = findViewById(R.id.result)
-        dlManager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        saveDir = findViewById(R.id.saveDir)
+
+        saveDir.setText(prefs.getString("save_dir", defaultDir.absolutePath) ?: defaultDir.absolutePath)
 
         findViewById<Button>(R.id.parseBtn).setOnClickListener {
             val url = input.text.toString().trim()
@@ -52,6 +60,20 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             parse(url)
+        }
+
+        findViewById<Button>(R.id.clearBtn).setOnClickListener {
+            input.setText("")
+        }
+
+        findViewById<Button>(R.id.saveDirBtn).setOnClickListener {
+            val dir = saveDir.text.toString().trim()
+            if (dir.isEmpty()) {
+                toast("目录不能为空")
+                return@setOnClickListener
+            }
+            prefs.edit().putString("save_dir", dir).apply()
+            toast("已保存存放目录")
         }
 
         intent?.data?.toString()?.let { openUrl ->
@@ -85,8 +107,12 @@ class MainActivity : AppCompatActivity() {
         addText("来源", r.source)
         addText("标题", r.title)
         r.author?.name?.let { addText("作者", it) }
-        r.duration?.let { addText("时长", "%.1f 秒".format(it)) }
-        if (r.width != null && r.height != null) addText("尺寸", "${r.width} × ${r.height}")
+
+        // 时长和尺寸放在同一行
+        val meta = mutableListOf<String>()
+        r.duration?.let { meta.add("时长 %.1f 秒".format(it)) }
+        if (r.width != null && r.height != null) meta.add("尺寸 ${r.width} × ${r.height}")
+        if (meta.isNotEmpty()) addText("信息", meta.joinToString(" · "))
 
         r.images.forEachIndexed { i, img ->
             val iv = ImageView(this).apply {
@@ -99,13 +125,17 @@ class MainActivity : AppCompatActivity() {
             Glide.with(this).load(thumb).into(iv)
 
             addButton("下载图片 ${i + 1}") {
-                enqueueDownload(Api.signedProxyUrl(img.url, r.sig, download = true),
-                    "img_${i + 1}.jpg")
+                downloadFile(
+                    Api.signedProxyUrl(img.url, r.sig, download = true),
+                    "img_${i + 1}.jpg"
+                )
             }
             img.livePhotoUrl?.let { live ->
                 addButton("下载实况视频 ${i + 1}") {
-                    enqueueDownload(Api.signedProxyUrl(live, r.sig, download = true),
-                        "live_${i + 1}.mp4")
+                    downloadFile(
+                        Api.signedProxyUrl(live, r.sig, download = true),
+                        "live_${i + 1}.mp4"
+                    )
                 }
             }
         }
@@ -116,25 +146,44 @@ class MainActivity : AppCompatActivity() {
             }
             resultBox.addView(vv)
             vv.setVideoURI(Uri.parse(Api.signedProxyUrl(r.videoUrl!!, r.sig)))
-            vv.start()
 
-            addButton("转 GIF") { startConvert("gif") }
-            addButton("转 实况照片") { startConvert("livephoto") }
-            addButton("转 动态照片") { startConvert("motionphoto") }
+            // 不自动播放，由用户点播放
+            addButton("播放视频") { vv.start() }
+
+            // 三个转换按钮放在同一行
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 16 }
+            }
+            listOf("转 GIF", "转 实况照片", "转 动态照片").forEach { label ->
+                val b = Button(this).apply {
+                    text = label
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        marginEnd = 12
+                    }
+                }
+                b.setOnClickListener { startConvert(label.removePrefix("转 ").trim()) }
+                row.addView(b)
+            }
+            resultBox.addView(row)
         }
 
         r.formats.forEachIndexed { i, f ->
             addButton("下载 ${f.label}" + (f.filesize?.let { "（${(it / 1024 / 1024)} MB）" } ?: "")) {
                 f.url?.let {
-                    enqueueDownload(Api.signedProxyUrl(it, r.sig, download = true),
-                        "video_${i + 1}.mp4")
+                    downloadFile(
+                        Api.signedProxyUrl(it, r.sig, download = true),
+                        "video_${i + 1}.mp4"
+                    )
                 }
             }
         }
 
-        r.musicUrl?.let { addButton("下载音乐") {
-            enqueueDownload(Api.signedProxyUrl(it, r.sig, download = true), "music.mp3")
-        } }
+        r.musicUrl?.let {
+            addButton("下载音乐") {
+                downloadFile(Api.signedProxyUrl(it, r.sig, download = true), "music.mp3")
+            }
+        }
     }
 
     private fun startConvert(format: String) {
@@ -166,11 +215,9 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         status.text = "转换完成"
                         addButton("下载结果（${st.filename ?: "file"}）") {
-                            enqueueDownload(Api.jobFileUrl(jobId), st.filename ?: "result.bin")
+                            downloadFile(Api.jobFileUrl(jobId), st.filename ?: "result.bin")
                         }
-                        addButton("预览结果") {
-                            openUrl(Api.jobPreviewUrl(jobId))
-                        }
+                        addButton("预览结果") { openUrl(Api.jobPreviewUrl(jobId)) }
                     }
                     return@withContext
                 }
@@ -191,24 +238,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun enqueueDownload(url: String, filename: String) {
-        try {
-            val req = DownloadManager.Request(Uri.parse(url))
-                .setTitle(filename)
-                .setDescription("求原图下载")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(true)
-            dlManager.enqueue(req)
-            toast("已开始下载：$filename")
-        } catch (e: Exception) {
-            toast("下载失败：${e.message ?: e.javaClass.simpleName}")
+    /** Download with an in-app progress row. */
+    private fun downloadFile(url: String, filename: String) {
+        val dir = File(saveDir.text.toString().trim())
+        if (!dir.exists() && !dir.mkdirs()) {
+            toast("无法创建目录：${dir.absolutePath}")
+            return
+        }
+        val out = File(dir, filename)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
+        }
+        val name = TextView(this).apply {
+            text = filename
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 12 }
+            max = 100
+        }
+        val pct = TextView(this).apply { textSize = 12f }
+        row.addView(name)
+        row.addView(bar)
+        row.addView(pct)
+        resultBox.addView(row)
+
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                Api.download(url, out) { done, total ->
+                    val p = if (total > 0) (done * 100 / total).toInt() else -1
+                    bar.progress = p.coerceAtLeast(0)
+                    pct.text = if (total > 0) "$p%" else "%.1f MB".format(done / 1024.0 / 1024.0)
+                }
+                pct.text = "完成"
+                toast("已保存：${out.absolutePath}")
+            } catch (e: Exception) {
+                pct.text = "失败"
+                toast("下载失败：${e.message ?: e.javaClass.simpleName}")
+            }
         }
     }
 
     private fun openUrl(url: String) {
-        val i = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         startActivity(i)
     }
 
