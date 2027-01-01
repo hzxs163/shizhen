@@ -410,7 +410,10 @@ class MainActivity : AppCompatActivity() {
 
         r.musicUrl?.let {
             addButton("下载音乐") {
-                downloadFile(Api.signedProxyUrl(it, r.sig, download = true), "music.mp3")
+                downloadFile(
+                    Api.signedProxyUrl(it, r.sig, download = true),
+                    safeName(r.title, "mp3")
+                )
             }
         }
     }
