@@ -16,9 +16,11 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
+import android.widget.ArrayAdapter
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -372,7 +374,9 @@ class MainActivity : AppCompatActivity() {
                         marginEnd = 8
                     }
                 }
-                b.setOnClickListener { startConvert(format) }
+                b.setOnClickListener {
+                    if (format == "gif") showGifOptions() else startConvert(format)
+                }
                 row.addView(b)
             }
             resultBox.addView(row)
@@ -451,7 +455,13 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun startConvert(format: String) {
+    private fun startConvert(
+        format: String,
+        start: Double? = null,
+        end: Double? = null,
+        fps: Int? = null,
+        width: Int? = null,
+    ) {
         val r = current ?: return
         if (!r.hasVideo) {
             toast("当前结果没有视频，无法转换")
@@ -462,7 +472,7 @@ class MainActivity : AppCompatActivity() {
             status.text = "提交转换…"
             try {
                 val sourceId = Api.prepare(r.videoUrl!!, r.sig, r.title)
-                val jobId = Api.convert(sourceId, format)
+                val jobId = Api.convert(sourceId, format, start, end, fps, width)
                 pollJob(jobId)
             } catch (e: Exception) {
                 status.text = "转换失败：${e.message ?: e.javaClass.simpleName}"
@@ -470,6 +480,47 @@ class MainActivity : AppCompatActivity() {
                 setBusy(false)
             }
         }
+    }
+
+    /** 转 GIF 前选时长 / 帧率 / 宽度，控制产物体积。 */
+    private fun showGifOptions() {
+        val ctx = this
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 16, 40, 0)
+        }
+        val durations = listOf("3 秒", "5 秒", "10 秒", "全部")
+        val fpses = listOf("12 fps", "15 fps", "24 fps")
+        val widths = listOf("480 px", "720 px")
+
+        fun spinner(values: List<String>): Spinner {
+            val s = Spinner(ctx)
+            s.adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, values)
+            return s
+        }
+        val durSpin = spinner(durations)
+        val fpsSpin = spinner(fpses)
+        val wSpin = spinner(widths)
+
+        wrap.addView(TextView(ctx).apply { text = "时长"; textSize = 13f })
+        wrap.addView(durSpin)
+        wrap.addView(TextView(ctx).apply { text = "帧率"; textSize = 13f })
+        wrap.addView(fpsSpin)
+        wrap.addView(TextView(ctx).apply { text = "宽度"; textSize = 13f })
+        wrap.addView(wSpin)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("转 GIF")
+            .setView(wrap)
+            .setPositiveButton("开始转换") { _, _ ->
+                val dur = durations[durSpin.selectedItemPosition]
+                val fps = fpses[fpsSpin.selectedItemPosition].removeSuffix(" fps").toIntOrNull()
+                val width = widths[wSpin.selectedItemPosition].removeSuffix(" px").toIntOrNull()
+                val end = if (dur == "全部") null else dur.removeSuffix(" 秒").toDoubleOrNull()
+                startConvert("gif", 0.0, end, fps, width)
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private suspend fun pollJob(jobId: String) = withContext(Dispatchers.IO) {
