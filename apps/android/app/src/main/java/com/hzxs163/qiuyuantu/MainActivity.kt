@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
             }
-            val text = TextView(this).apply {
+            val label = TextView(this).apply {
                 text = "${it.filename}\n${fmt.format(Date(it.time))} · ${(it.size / 1024 / 1024)} MB\n${it.where}"
                 textSize = 13f
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -256,7 +256,7 @@ class MainActivity : AppCompatActivity() {
                 removeHistoryAt(i)
                 renderHistory()
             }
-            row.addView(text)
+            row.addView(label)
             row.addView(del)
             historyList.addView(row)
         }
