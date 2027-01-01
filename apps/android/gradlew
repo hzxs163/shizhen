@@ -159,7 +159,6 @@ fi
 # Collect all arguments for the java command, stracks://am the JVM.
 # This is normally unused
 # shellcheck disable=SC2034
-GRADLE_OPTS="\"$GRADLE_OPTS\" \"-Xdock:name=$APP_BASE_NAME\" \"-Xdock:icon=$APP_HOME/media/gradle.icns\""
 
 # For Cygwin or MSYS, switch paths to Windows format before running java
 if "$cygwin" || "$msys" ; then
