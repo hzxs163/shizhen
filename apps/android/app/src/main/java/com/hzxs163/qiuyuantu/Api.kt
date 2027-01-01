@@ -1,0 +1,120 @@
+package com.hzxs163.qiuyuantu
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+object Api {
+    const val BASE = "https://ynvan.com"
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun parse(url: String): ParseResult = withContext(Dispatchers.IO) {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val req = Request.Builder().url("$BASE/api/parse?url=$encoded").get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}")
+            val body = resp.body?.string() ?: throw ApiException("空响应")
+            val json = JSONObject(body)
+            val code = json.optInt("code", 0)
+            if (code != 200) {
+                throw ApiException(json.optString("message", "解析失败 code=$code"))
+            }
+            parseResult(json)
+        }
+    }
+
+    fun signedProxyUrl(url: String, sig: Map<String, String>, filename: String? = null, download: Boolean = false): String {
+        val sb = StringBuilder("$BASE/api/proxy?url=${URLEncoder.encode(url, "UTF-8")}")
+        sig[url]?.let { sb.append("&sig=").append(URLEncoder.encode(it, "UTF-8")) }
+        filename?.let { sb.append("&filename=").append(URLEncoder.encode(it, "UTF-8")) }
+        if (download) sb.append("&download=1")
+        return sb.toString()
+    }
+
+    suspend fun prepare(pageUrl: String, sig: Map<String, String>, title: String): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("page_url", pageUrl)
+            put("title", title)
+            sig[pageUrl]?.let { put("sig", it) }
+        }
+        val req = Request.Builder()
+            .url("$BASE/api/prepare")
+            .post(payload.toString().toRequestBody(JSON))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}")
+            val body = resp.body?.string() ?: throw ApiException("空响应")
+            val json = JSONObject(body)
+            val data = if (json.has("data") && !json.isNull("data")) json.getJSONObject("data") else json
+            val sourceId = data.optString("source_id", "")
+            if (sourceId.isNotEmpty()) return@withContext sourceId
+            throw ApiException(data.optString("message", "准备任务未返回 source_id"))
+        }
+    }
+
+    suspend fun convert(
+        sourceId: String,
+        format: String,
+        start: Double? = null,
+        end: Double? = null,
+        fps: Int? = null,
+        width: Int? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("source_id", sourceId)
+            put("format", format)
+            start?.let { put("start", it) }
+            end?.let { put("end", it) }
+            fps?.let { put("fps", it) }
+            width?.let { put("width", it) }
+        }
+        val req = Request.Builder()
+            .url("$BASE/api/convert")
+            .post(payload.toString().toRequestBody(JSON))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}")
+            val body = resp.body?.string() ?: throw ApiException("空响应")
+            val json = JSONObject(body)
+            val data = if (json.has("data") && !json.isNull("data")) json.getJSONObject("data") else json
+            val id = data.optString("id", "")
+            if (id.isNotEmpty()) return@withContext id
+            throw ApiException(data.optString("message", "提交转换失败"))
+        }
+    }
+
+    suspend fun jobStatus(id: String): JobState = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url("$BASE/api/jobs/$id").get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}")
+            val body = resp.body?.string() ?: throw ApiException("空响应")
+            jobState(JSONObject(body))
+        }
+    }
+
+    fun jobFileUrl(id: String, download: Boolean = true): String {
+        return if (download) "$BASE/api/jobs/$id/file?download=1" else "$BASE/api/jobs/$id/file"
+    }
+
+    fun jobPreviewUrl(id: String): String = "$BASE/api/jobs/$id/preview"
+
+    private fun Response.toError(): ApiException =
+        ApiException("HTTP $code ${body?.string()?.take(200)}")
+}
+
+class ApiException(message: String) : Exception(message)
