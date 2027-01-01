@@ -319,9 +319,10 @@ class MainActivity : AppCompatActivity() {
             }
             img.livePhotoUrl?.let { live ->
                 addButton("下载实况视频 ${i + 1}") {
+                    val base = safeName(r.title, "mp4").substringBeforeLast('.')
                     downloadFile(
                         Api.signedProxyUrl(live, r.sig, download = true),
-                        "live_${i + 1}.mp4"
+                        "实况_${i + 1}_$base.mp4"
                     )
                 }
             }
@@ -468,12 +469,27 @@ class MainActivity : AppCompatActivity() {
         if (!treeUriStr.isNullOrBlank()) {
             val tree = Uri.parse(treeUriStr)
             val root = DocumentFile.fromTreeUri(this, tree) ?: return null
-            val df = root.findFile(filename) ?: root.createFile("application/octet-stream", filename)
+            val df = root.findFile(filename) ?: root.createFile(mimeFor(filename), filename)
             return df?.let { contentResolver.openOutputStream(it.uri) }
         }
         val dir = File(prefs.getString("save_dir", defaultDir.absolutePath) ?: defaultDir.absolutePath)
         if (!dir.exists() && !dir.mkdirs()) return null
         return File(dir, filename).outputStream()
+    }
+
+    /** 按扩展名给 SAF 创建文件用正确的 MIME，避免提供方改掉扩展名。 */
+    private fun mimeFor(filename: String): String {
+        val ext = extOf(filename).lowercase()
+        return when (ext) {
+            "mp4" -> "video/mp4"
+            "gif" -> "image/gif"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "mov" -> "video/quicktime"
+            "mp3" -> "audio/mpeg"
+            "webp" -> "image/webp"
+            else -> "application/octet-stream"
+        }
     }
 
     /** Download with an in-app progress row. */
