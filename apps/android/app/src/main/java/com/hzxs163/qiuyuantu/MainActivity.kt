@@ -16,11 +16,9 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
-import android.widget.ArrayAdapter
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,10 +30,8 @@ import com.bumptech.glide.Glide
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -361,28 +357,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             addButton("播放视频") { playFullscreen(Api.signedProxyUrl(r.videoUrl!!, r.sig)) }
-
-            // 三个转换按钮放在同一行
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
-            }
-            listOf("转 GIF" to "gif", "转 实况照片" to "livephoto", "转 动态照片" to "motionphoto").forEach { (label, format) ->
-                val b = Button(this).apply {
-                    text = label
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                        marginEnd = 8
-                    }
-                }
-                b.setOnClickListener {
-                    if (format == "gif") showGifOptions() else startConvert(format)
-                }
-                row.addView(b)
-            }
-            resultBox.addView(row)
         }
 
-        // 清晰度按钮两列排布，一行放两个
+        // 清晰度按钮两列排布，一行放两个，强制单行
         if (r.formats.isNotEmpty()) {
             val grid = GridLayout(this).apply {
                 columnCount = 2
@@ -390,13 +367,18 @@ class MainActivity : AppCompatActivity() {
             }
             r.formats.forEach { f ->
                 val b = Button(this).apply {
-                    text = "下载 ${f.label}" +
-                        (f.filesize?.let { "（${(it / 1024 / 1024)} MB）" } ?: "")
+                    text = f.label +
+                        (f.filesize?.let { " ${(it / 1024 / 1024)}MB" } ?: "")
+                    isSingleLine = true
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    textSize = 12f
+                    setPadding(4, 0, 4, 0)
                     layoutParams = GridLayout.LayoutParams().apply {
                         width = 0
                         height = -2
                         columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                        setMargins(0, 0, 8, 8)
+                        setMargins(0, 0, 6, 6)
                     }
                 }
                 b.setOnClickListener {
@@ -453,136 +435,6 @@ class MainActivity : AppCompatActivity() {
         vv.setOnPreparedListener { it.start() }
         vv.setOnCompletionListener { dialog.dismiss() }
         dialog.show()
-    }
-
-    private fun startConvert(
-        format: String,
-        start: Double? = null,
-        end: Double? = null,
-        fps: Int? = null,
-        width: Int? = null,
-    ) {
-        val r = current ?: return
-        if (!r.hasVideo) {
-            toast("当前结果没有视频，无法转换")
-            return
-        }
-        job = CoroutineScope(Dispatchers.Main).launch {
-            setBusy(true)
-            status.text = "提交转换…"
-            try {
-                val sourceId = Api.prepare(r.videoUrl!!, r.sig, r.title)
-                val jobId = Api.convert(sourceId, format, start, end, fps, width)
-                pollJob(jobId)
-            } catch (e: Exception) {
-                status.text = "转换失败：${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                setBusy(false)
-            }
-        }
-    }
-
-    /** 转 GIF 前选时长 / 帧率 / 宽度，控制产物体积。 */
-    /** 转 GIF 前选时间区域 / 帧率 / 宽度，控制产物体积。 */
-    private fun showGifOptions() {
-        val ctx = this
-        val wrap = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 16, 40, 0)
-        }
-
-        fun label(t: String) = TextView(ctx).apply { text = t; textSize = 13f }
-        fun field(def: String): EditText = EditText(ctx).apply { setText(def) }
-
-        val startInput = field("0:00")
-        val endInput = field("0:10")
-        val fpses = listOf("12 fps", "15 fps", "24 fps", "30 fps")
-        val fpsSpin = Spinner(ctx).apply {
-            adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, fpses)
-        }
-        val widths = listOf("原始尺寸", "480 px", "720 px", "1080 px")
-        val widthSpin = Spinner(ctx).apply {
-            adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, widths)
-        }
-
-        wrap.addView(label("开始时间（如 2:12）"))
-        wrap.addView(startInput)
-        wrap.addView(label("结束时间（如 2:18）"))
-        wrap.addView(endInput)
-        wrap.addView(label("帧率"))
-        wrap.addView(fpsSpin)
-        wrap.addView(label("宽度"))
-        wrap.addView(widthSpin)
-
-        AlertDialog.Builder(ctx)
-            .setTitle("转 GIF")
-            .setView(wrap)
-            .setPositiveButton("开始转换") { _, _ ->
-                val start = parseTime(startInput.text.toString())
-                val end = parseTime(endInput.text.toString())
-                if (start == null || end == null || start >= end) {
-                    toast("时间区域无效：开始要小于结束")
-                    return@setPositiveButton
-                }
-                val fps = fpses[fpsSpin.selectedItemPosition].removeSuffix(" fps").toIntOrNull()
-                val width = when (widthSpin.selectedItemPosition) {
-                    0 -> null
-                    1 -> 480
-                    2 -> 720
-                    else -> 1080
-                }
-                startConvert("gif", start, end, fps, width)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    /** 解析 m:ss / h:mm:ss / 纯秒。 */
-    private fun parseTime(s: String): Double? {
-        val t = s.trim()
-        if (t.isEmpty()) return null
-        return if (t.contains(':')) {
-            val parts = t.split(':').mapNotNull { it.toDoubleOrNull() }
-            when (parts.size) {
-                2 -> parts[0] * 60 + parts[1]
-                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-                else -> null
-            }
-        } else {
-            t.toDoubleOrNull()
-        }
-    }
-
-    private suspend fun pollJob(jobId: String) = withContext(Dispatchers.IO) {
-        while (isActive) {
-            val st = Api.jobStatus(jobId)
-            when (st.status) {
-                "done" -> {
-                    withContext(Dispatchers.Main) {
-                        status.text = "转换完成"
-                        val name = safeName(current?.title ?: "result", extOf(st.filename ?: "result.bin"))
-                        addButton("下载结果（${st.filename ?: "file"}）") {
-                            downloadFile(Api.jobFileUrl(jobId), name)
-                        }
-                        addButton("预览结果") { openUrl(Api.jobPreviewUrl(jobId)) }
-                    }
-                    return@withContext
-                }
-                "error" -> {
-                    withContext(Dispatchers.Main) {
-                        status.text = "转换失败：${st.message ?: "未知错误"}"
-                    }
-                    return@withContext
-                }
-                else -> {
-                    val p = st.progress
-                    withContext(Dispatchers.Main) {
-                        status.text = if (p != null) "转换中… $p%" else "转换中…"
-                    }
-                    delay(1500)
-                }
-            }
-        }
     }
 
     /** 打开输出流：优先用 SAF 选的目录，其次用设置里的路径。 */
