@@ -34,6 +34,7 @@ data class JobState(
     val message: String?,
     val filename: String?,
     val filesize: Long?,
+    val sourceId: String?,
 )
 
 private fun JSONObject.optStringOrNull(key: String): String? {
@@ -99,5 +100,6 @@ fun jobState(json: JSONObject): JobState {
         message = data.optStringOrNull("message"),
         filename = data.optStringOrNull("filename"),
         filesize = if (data.has("filesize") && !data.isNull("filesize")) data.optLong("filesize") else null,
+        sourceId = data.optStringOrNull("source_id"),
     )
 }

@@ -69,25 +69,25 @@ object Api {
             val json = JSONObject(body)
             val data = if (json.has("data") && !json.isNull("data")) json.getJSONObject("data") else json
             var sourceId = data.optString("source_id", "")
-            if (sourceId.isEmpty()) {
-                sourceId = data.optJSONObject("job")?.optString("source_id", "") ?: ""
-            }
-            if (sourceId.isEmpty()) {
-                val msg = data.optString("message", "").ifEmpty { data.optString("detail", "") }
-                throw ApiException(msg.ifEmpty { "准备任务未返回 source_id" })
-            }
-            if (data.optBoolean("ready", true)) return@withContext sourceId
-            // ready=false 时先等准备任务完成
-            val jobId = data.optJSONObject("job")?.optString("id", "") ?: ""
-            if (jobId.isNotEmpty()) {
+            val job = data.optJSONObject("job")
+            val jobId = job?.optString("id", "") ?: ""
+            if (sourceId.isEmpty()) sourceId = job?.optString("source_id", "") ?: ""
+
+            // ready=false 时等准备任务完成，source_id 可能在任务结果里才出现
+            if (!data.optBoolean("ready", true) && jobId.isNotEmpty()) {
                 while (true) {
                     val st = jobStatus(jobId)
+                    if (!st.sourceId.isNullOrEmpty()) sourceId = st.sourceId!!
                     when (st.status) {
-                        "done" -> return@withContext sourceId
+                        "done" -> break
                         "error" -> throw ApiException(st.message ?: "准备失败")
                         else -> delay(1500)
                     }
                 }
+            }
+            if (sourceId.isEmpty()) {
+                val msg = data.optString("message", "").ifEmpty { data.optString("detail", "") }
+                throw ApiException(msg.ifEmpty { "准备任务未返回 source_id" })
             }
             return@withContext sourceId
         }
