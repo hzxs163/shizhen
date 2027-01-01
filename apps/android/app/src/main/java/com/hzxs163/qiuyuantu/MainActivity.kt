@@ -1,6 +1,7 @@
 package com.hzxs163.qiuyuantu
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,6 +15,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
@@ -27,8 +29,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -36,7 +43,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private lateinit var resultBox: LinearLayout
-    private lateinit var saveDir: EditText
+    private lateinit var scrollResult: ScrollView
+    private lateinit var historyBox: LinearLayout
+    private lateinit var historyList: LinearLayout
+    private lateinit var historyEmpty: TextView
 
     private var current: ParseResult? = null
     private var job: Job? = null
@@ -54,9 +64,10 @@ class MainActivity : AppCompatActivity() {
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
         resultBox = findViewById(R.id.result)
-        saveDir = findViewById(R.id.saveDir)
-
-        saveDir.setText(prefs.getString("save_dir", defaultDir.absolutePath) ?: defaultDir.absolutePath)
+        scrollResult = findViewById(R.id.scrollResult)
+        historyBox = findViewById(R.id.historyBox)
+        historyList = findViewById(R.id.historyList)
+        historyEmpty = findViewById(R.id.historyEmpty)
 
         findViewById<Button>(R.id.parseBtn).setOnClickListener {
             val url = input.text.toString().trim()
@@ -82,18 +93,12 @@ class MainActivity : AppCompatActivity() {
         val auto = clipboardText()
         if (!auto.isNullOrBlank()) input.setText(auto.trim())
 
-        findViewById<Button>(R.id.saveDirBtn).setOnClickListener {
-            val dir = saveDir.text.toString().trim()
-            if (dir.isEmpty()) {
-                toast("目录不能为空")
-                return@setOnClickListener
-            }
-            prefs.edit().putString("save_dir", dir).apply()
-            toast("已保存存放目录")
-        }
+        // 右上角设置
+        findViewById<Button>(R.id.settingsBtn).setOnClickListener { openSettings() }
 
-        // 点选目录：打开系统目录选择器
-        saveDir.setOnClickListener { pickDirectory() }
+        // 底部标签页
+        findViewById<Button>(R.id.tabParse).setOnClickListener { switchTab(true) }
+        findViewById<Button>(R.id.tabHistory).setOnClickListener { switchTab(false) }
 
         intent?.data?.toString()?.let { openUrl ->
             if (openUrl.isNotBlank()) {
@@ -101,6 +106,11 @@ class MainActivity : AppCompatActivity() {
                 parse(openUrl)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        renderHistory()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -112,7 +122,6 @@ class MainActivity : AppCompatActivity() {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
                 prefs.edit().putString("tree_uri", uri.toString()).apply()
-                saveDir.setText(uri.toString())
                 toast("已选择存放目录")
             }
         }
@@ -124,9 +133,136 @@ class MainActivity : AppCompatActivity() {
         return if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this) else null
     }
 
-    private fun pickDirectory() {
-        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_PICK_DIR)
+    // ---------- 设置 ----------
+
+    private fun openSettings() {
+        val ctx = this
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 16, 40, 0)
+        }
+        val label = TextView(ctx).apply { text = "存放目录"; textSize = 13f }
+        val dirInput = EditText(ctx).apply {
+            setText(currentSaveDirDisplay())
+            hint = "目录路径，或点「选择目录」"
+        }
+        val pick = Button(ctx).apply { text = "选择目录" }
+        wrap.addView(label)
+        wrap.addView(dirInput)
+        wrap.addView(pick)
+
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle("设置")
+            .setView(wrap)
+            .setPositiveButton("保存") { _, _ ->
+                prefs.edit()
+                    .putString("save_dir", dirInput.text.toString().trim())
+                    .apply()
+                toast("已保存存放目录")
+            }
+            .setNegativeButton("取消", null)
+            .create()
+
+        pick.setOnClickListener {
+            dialog.dismiss()
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_PICK_DIR)
+        }
+        dialog.show()
     }
+
+    private fun currentSaveDirDisplay(): String {
+        val tree = prefs.getString("tree_uri", null)
+        if (!tree.isNullOrBlank()) return tree
+        return prefs.getString("save_dir", defaultDir.absolutePath) ?: defaultDir.absolutePath
+    }
+
+    // ---------- 标签页 ----------
+
+    private fun switchTab(isParse: Boolean) {
+        scrollResult.visibility = if (isParse) View.VISIBLE else View.GONE
+        historyBox.visibility = if (isParse) View.GONE else View.VISIBLE
+        if (!isParse) renderHistory()
+    }
+
+    // ---------- 下载记录 ----------
+
+    private data class HistoryItem(val filename: String, val where: String, val size: Long, val time: Long)
+
+    private fun historyItems(): MutableList<HistoryItem> {
+        val out = mutableListOf<HistoryItem>()
+        val raw = prefs.getString("history", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(
+                HistoryItem(
+                    o.optString("filename", ""),
+                    o.optString("where", ""),
+                    o.optLong("size", 0),
+                    o.optLong("time", 0),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun saveHistory(items: List<HistoryItem>) {
+        val arr = JSONArray()
+        items.take(200).forEach { it ->
+            arr.put(JSONObject().apply {
+                put("filename", it.filename)
+                put("where", it.where)
+                put("size", it.size)
+                put("time", it.time)
+            })
+        }
+        prefs.edit().putString("history", arr.toString()).apply()
+    }
+
+    private fun addHistory(filename: String, where: String, size: Long) {
+        val items = historyItems().toMutableList()
+        items.add(0, HistoryItem(filename, where, size, System.currentTimeMillis()))
+        saveHistory(items)
+    }
+
+    private fun removeHistoryAt(index: Int) {
+        val items = historyItems().toMutableList()
+        if (index in items.indices) {
+            items.removeAt(index)
+            saveHistory(items)
+        }
+    }
+
+    private fun renderHistory() {
+        historyList.removeAllViews()
+        val items = historyItems()
+        historyEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+        items.forEachIndexed { i, it ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
+            }
+            val text = TextView(this).apply {
+                text = "${it.filename}\n${fmt.format(Date(it.time))} · ${(it.size / 1024 / 1024)} MB\n${it.where}"
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            val del = Button(this).apply {
+                text = "删除"
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+            }
+            del.setOnClickListener {
+                removeHistoryAt(i)
+                renderHistory()
+            }
+            row.addView(text)
+            row.addView(del)
+            historyList.addView(row)
+        }
+    }
+
+    // ---------- 解析与渲染 ----------
 
     private fun parse(url: String) {
         job?.cancel()
@@ -282,7 +418,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 打开输出流：优先用 SAF 选的目录，其次用输入框里的路径。 */
+    /** 打开输出流：优先用 SAF 选的目录，其次用设置里的路径。 */
     private fun openDownloadStream(filename: String): OutputStream? {
         val treeUriStr = prefs.getString("tree_uri", null)
         if (!treeUriStr.isNullOrBlank()) {
@@ -291,7 +427,7 @@ class MainActivity : AppCompatActivity() {
             val df = root.findFile(filename) ?: root.createFile("application/octet-stream", filename)
             return df?.let { contentResolver.openOutputStream(it.uri) }
         }
-        val dir = File(saveDir.text.toString().trim())
+        val dir = File(prefs.getString("save_dir", defaultDir.absolutePath) ?: defaultDir.absolutePath)
         if (!dir.exists() && !dir.mkdirs()) return null
         return File(dir, filename).outputStream()
     }
@@ -300,7 +436,7 @@ class MainActivity : AppCompatActivity() {
     private fun downloadFile(url: String, filename: String) {
         val stream = openDownloadStream(filename)
         if (stream == null) {
-            toast("无法打开存放目录，请重新选择")
+            toast("无法打开存放目录，请到设置里重新选择")
             return
         }
 
@@ -325,16 +461,21 @@ class MainActivity : AppCompatActivity() {
 
         CoroutineScope(Dispatchers.Main).launch {
             try {
-                Api.downloadTo(url, stream) { done, total ->
+                val size = Api.downloadTo(url, stream) { done, total ->
                     val p = if (total > 0) (done * 100 / total).toInt() else -1
-                    bar.progress = p.coerceAtLeast(0)
-                    pct.text = if (total > 0) "$p%" else "%.1f MB".format(done / 1024.0 / 1024.0)
+                    runOnUiThread {
+                        bar.progress = p.coerceAtLeast(0)
+                        pct.text = if (total > 0) "$p%" else "%.1f MB".format(done / 1024.0 / 1024.0)
+                    }
                 }
                 pct.text = "完成"
+                addHistory(filename, currentSaveDirDisplay(), size)
                 toast("已保存：$filename")
             } catch (e: Exception) {
-                pct.text = "失败"
-                toast("下载失败：${e.message ?: e.javaClass.simpleName}")
+                runOnUiThread {
+                    pct.text = "失败"
+                    toast("下载失败：${e.message ?: e.javaClass.simpleName}")
+                }
             }
         }
     }
