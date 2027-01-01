@@ -365,14 +365,14 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
             }
-            listOf("转 GIF", "转 实况照片", "转 动态照片").forEach { label ->
+            listOf("转 GIF" to "gif", "转 实况照片" to "livephoto", "转 动态照片" to "motionphoto").forEach { (label, format) ->
                 val b = Button(this).apply {
                     text = label
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                         marginEnd = 8
                     }
                 }
-                b.setOnClickListener { startConvert(label.removePrefix("转 ").trim()) }
+                b.setOnClickListener { startConvert(format) }
                 row.addView(b)
             }
             resultBox.addView(row)

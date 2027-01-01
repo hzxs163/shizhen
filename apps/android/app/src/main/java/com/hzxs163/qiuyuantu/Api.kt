@@ -1,6 +1,7 @@
 package com.hzxs163.qiuyuantu
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -68,8 +69,21 @@ object Api {
             val json = JSONObject(body)
             val data = if (json.has("data") && !json.isNull("data")) json.getJSONObject("data") else json
             val sourceId = data.optString("source_id", "")
-            if (sourceId.isNotEmpty()) return@withContext sourceId
-            throw ApiException(data.optString("message", "准备任务未返回 source_id"))
+            if (sourceId.isEmpty()) throw ApiException(data.optString("message", "准备任务未返回 source_id"))
+            if (data.optBoolean("ready", true)) return@withContext sourceId
+            // ready=false 时先等准备任务完成
+            val jobId = data.optJSONObject("job")?.optString("id", "") ?: ""
+            if (jobId.isNotEmpty()) {
+                while (true) {
+                    val st = jobStatus(jobId)
+                    when (st.status) {
+                        "done" -> return@withContext sourceId
+                        "error" -> throw ApiException(st.message ?: "准备失败")
+                        else -> delay(1500)
+                    }
+                }
+            }
+            return@withContext sourceId
         }
     }
 
