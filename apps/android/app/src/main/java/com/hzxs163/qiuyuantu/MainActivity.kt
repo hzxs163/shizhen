@@ -12,6 +12,7 @@ import android.os.Environment
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -43,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private lateinit var resultBox: LinearLayout
+    private lateinit var topPanel: LinearLayout
     private lateinit var scrollResult: ScrollView
     private lateinit var historyBox: LinearLayout
     private lateinit var historyList: LinearLayout
@@ -64,6 +66,7 @@ class MainActivity : AppCompatActivity() {
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
         resultBox = findViewById(R.id.result)
+        topPanel = findViewById(R.id.topPanel)
         scrollResult = findViewById(R.id.scrollResult)
         historyBox = findViewById(R.id.historyBox)
         historyList = findViewById(R.id.historyList)
@@ -93,8 +96,8 @@ class MainActivity : AppCompatActivity() {
         val auto = clipboardText()
         if (!auto.isNullOrBlank()) input.setText(auto.trim())
 
-        // 右上角设置
-        findViewById<Button>(R.id.settingsBtn).setOnClickListener { openSettings() }
+        // 右上角设置（齿轮图标）
+        findViewById<ImageButton>(R.id.settingsBtn).setOnClickListener { openSettings() }
 
         // 底部标签页
         findViewById<Button>(R.id.tabParse).setOnClickListener { switchTab(true) }
@@ -181,6 +184,8 @@ class MainActivity : AppCompatActivity() {
     private fun switchTab(isParse: Boolean) {
         scrollResult.visibility = if (isParse) View.VISIBLE else View.GONE
         historyBox.visibility = if (isParse) View.GONE else View.VISIBLE
+        // 下载记录页隐藏顶部的输入框、粘贴和解析按钮
+        topPanel.visibility = if (isParse) View.VISIBLE else View.GONE
         if (!isParse) renderHistory()
     }
 
@@ -353,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                 f.url?.let {
                     downloadFile(
                         Api.signedProxyUrl(it, r.sig, download = true),
-                        "video_${i + 1}.mp4"
+                        safeName(r.title, "mp4")
                     )
                 }
             }
@@ -394,8 +399,9 @@ class MainActivity : AppCompatActivity() {
                 "done" -> {
                     withContext(Dispatchers.Main) {
                         status.text = "转换完成"
+                        val name = safeName(current?.title ?: "result", extOf(st.filename ?: "result.bin"))
                         addButton("下载结果（${st.filename ?: "file"}）") {
-                            downloadFile(Api.jobFileUrl(jobId), st.filename ?: "result.bin")
+                            downloadFile(Api.jobFileUrl(jobId), name)
                         }
                         addButton("预览结果") { openUrl(Api.jobPreviewUrl(jobId)) }
                     }
@@ -507,6 +513,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    /** 用标题生成安全的文件名，非法字符替换为下划线。 */
+    private fun safeName(title: String, ext: String): String {
+        val cleaned = title.trim()
+            .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+            .take(80)
+        val base = if (cleaned.isEmpty()) "video" else cleaned
+        return "$base.$ext"
+    }
+
+    private fun extOf(filename: String): String {
+        val i = filename.lastIndexOf('.')
+        return if (i > 0 && i < filename.length - 1) filename.substring(i + 1) else "bin"
+    }
 
     companion object {
         private const val REQUEST_PICK_DIR = 42
