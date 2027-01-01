@@ -514,11 +514,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-    /** 用标题生成安全的文件名，非法字符替换为下划线。 */
+    /** 用标题生成安全的文件名：只取 # 号前的部分，非法字符替换为下划线，过长截断。 */
     private fun safeName(title: String, ext: String): String {
-        val cleaned = title.trim()
+        val base0 = title.substringBefore('#').trim()
+        val cleaned = base0
             .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
-            .take(80)
+            .take(60)
+            .trimEnd('_', '.')
         val base = if (cleaned.isEmpty()) "video" else cleaned
         return "$base.$ext"
     }
