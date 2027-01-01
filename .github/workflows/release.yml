@@ -79,3 +79,27 @@ jobs:
           git commit -m "chore(android): bump to v${{ steps.ver.outputs.version_name }} [skip ci]" \
             || echo "nothing to commit"
           git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:main
+
+      - name: Prune old releases (keep 2)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          releases=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases?per_page=100")
+          to_delete=$(python3 - "$releases" <<'PY'
+          import json, sys
+          rs = json.loads(sys.argv[1])
+          rs = [r for r in rs if not r.get("draft") and not r.get("prerelease")]
+          rs.sort(key=lambda r: r.get("published_at") or "", reverse=True)
+          print("\n".join(str(r["id"]) for r in rs[2:]))
+          PY
+          )
+          if [ -n "$to_delete" ]; then
+            for id in $to_delete; do
+              curl -s -o /dev/null -X DELETE \
+                -H "Authorization: Bearer $GITHUB_TOKEN" \
+                "https://api.github.com/repos/$REPO/releases/$id"
+              echo "deleted release $id"
+            done
+          fi

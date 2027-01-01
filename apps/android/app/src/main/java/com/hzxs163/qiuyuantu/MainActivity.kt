@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
@@ -80,23 +81,23 @@ class MainActivity : AppCompatActivity() {
                 toast("先粘贴分享链接")
                 return@setOnClickListener
             }
+            hideKeyboard()
             parse(url)
         }
 
-        // 粘贴按钮：读取剪贴板填入输入框
+        // 粘贴按钮：读取剪贴板填入输入框并自动解析
         findViewById<Button>(R.id.clearBtn).setOnClickListener {
             val clip = clipboardText()
             if (clip.isNullOrBlank()) {
                 toast("剪贴板为空")
             } else {
-                input.setText(clip.trim())
-                toast("已粘贴剪贴板内容")
+                fillAndParse(clip.toString())
             }
         }
 
-        // 启动时自动把剪贴板内容填进输入框
+        // 启动时自动把剪贴板内容填进输入框，像链接才解析
         val auto = clipboardText()
-        if (!auto.isNullOrBlank()) input.setText(auto.trim())
+        if (!auto.isNullOrBlank()) fillAndParse(auto.toString(), auto = true)
 
         // 右上角设置（齿轮图标）
         findViewById<ImageButton>(R.id.settingsBtn).setOnClickListener { openSettings() }
@@ -396,6 +397,27 @@ class MainActivity : AppCompatActivity() {
                 downloadFile(Api.signedProxyUrl(it, r.sig, download = true), "music.mp3")
             }
         }
+    }
+
+    /** 填入输入框并解析。auto 为启动自动填充时，仅在像链接时才解析。 */
+    private fun fillAndParse(text: String, auto: Boolean = false) {
+        val url = text.trim()
+        input.setText(url)
+        hideKeyboard()
+        if (!auto || looksLikeUrl(url)) {
+            parse(url)
+        } else if (auto) {
+            toast("剪贴板不是链接")
+        }
+    }
+
+    private fun looksLikeUrl(s: String): Boolean =
+        s.contains("http://") || s.contains("https://")
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(input.windowToken, 0)
+        input.clearFocus()
     }
 
     /** 全屏播放视频。 */
