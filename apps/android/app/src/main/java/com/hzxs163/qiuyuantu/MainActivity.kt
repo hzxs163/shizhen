@@ -283,21 +283,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 打开输出流：优先用 SAF 选的目录，其次用输入框里的路径。 */
-    private fun openDownloadStream(filename: String): OutputStream? = try {
+    private fun openDownloadStream(filename: String): OutputStream? {
         val treeUriStr = prefs.getString("tree_uri", null)
         if (!treeUriStr.isNullOrBlank()) {
             val tree = Uri.parse(treeUriStr)
             val root = DocumentFile.fromTreeUri(this, tree) ?: return null
             val df = root.findFile(filename) ?: root.createFile("application/octet-stream", filename)
-            df ?: return null
-            contentResolver.openOutputStream(df.uri)
-        } else {
-            val dir = File(saveDir.text.toString().trim())
-            if (!dir.exists() && !dir.mkdirs()) return null
-            File(dir, filename).outputStream()
+            return df?.let { contentResolver.openOutputStream(it.uri) }
         }
-    } catch (e: Exception) {
-        null
+        val dir = File(saveDir.text.toString().trim())
+        if (!dir.exists() && !dir.mkdirs()) return null
+        return File(dir, filename).outputStream()
     }
 
     /** Download with an in-app progress row. */
