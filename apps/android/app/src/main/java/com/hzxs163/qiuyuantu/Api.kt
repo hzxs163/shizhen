@@ -12,7 +12,13 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 object Api {
-    const val BASE = "https://ynvan.com"
+    /** API 地址，可在设置里改成自部署实例。 */
+    var BASE = "https://ynvan.com"
+        private set
+
+    fun setBase(url: String) {
+        BASE = url.trim().trimEnd('/').ifEmpty { "https://ynvan.com" }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)

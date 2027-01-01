@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.InputType
 import android.os.Bundle
 import android.os.Environment
 import android.view.View
@@ -74,6 +75,9 @@ class MainActivity : AppCompatActivity() {
         historyBox = findViewById(R.id.historyBox)
         historyList = findViewById(R.id.historyList)
         historyEmpty = findViewById(R.id.historyEmpty)
+
+        // 加载自定义 API 地址，默认官方
+        Api.setBase(prefs.getString("api_base", "https://ynvan.com") ?: "https://ynvan.com")
 
         findViewById<Button>(R.id.parseBtn).setOnClickListener {
             val url = input.text.toString().trim()
@@ -147,13 +151,23 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 16, 40, 0)
         }
-        val label = TextView(ctx).apply { text = "存放目录"; textSize = 13f }
+
+        val apiLabel = TextView(ctx).apply { text = "API 地址"; textSize = 13f }
+        val apiInput = EditText(ctx).apply {
+            setText(Api.BASE)
+            hint = "https://ynvan.com"
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val dirLabel = TextView(ctx).apply { text = "存放目录"; textSize = 13f }
         val dirInput = EditText(ctx).apply {
             setText(currentSaveDirDisplay())
             hint = "目录路径，或点「选择目录」"
         }
         val pick = Button(ctx).apply { text = "选择目录" }
-        wrap.addView(label)
+
+        wrap.addView(apiLabel)
+        wrap.addView(apiInput)
+        wrap.addView(dirLabel)
         wrap.addView(dirInput)
         wrap.addView(pick)
 
@@ -161,10 +175,12 @@ class MainActivity : AppCompatActivity() {
             .setTitle("设置")
             .setView(wrap)
             .setPositiveButton("保存") { _, _ ->
+                Api.setBase(apiInput.text.toString())
                 prefs.edit()
+                    .putString("api_base", Api.BASE)
                     .putString("save_dir", dirInput.text.toString().trim())
                     .apply()
-                toast("已保存存放目录")
+                toast("已保存设置")
             }
             .setNegativeButton("取消", null)
             .create()
@@ -514,9 +530,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 同名文件存在时加时间戳，避免覆盖。 */
+    private fun uniqueFilename(filename: String): String {
+        val treeUriStr = prefs.getString("tree_uri", null)
+        val exists = if (!treeUriStr.isNullOrBlank()) {
+            val root = DocumentFile.fromTreeUri(this, Uri.parse(treeUriStr))
+            root?.findFile(filename) != null
+        } else {
+            val dir = File(prefs.getString("save_dir", defaultDir.absolutePath) ?: defaultDir.absolutePath)
+            File(dir, filename).exists()
+        }
+        if (!exists) return filename
+        val i = filename.lastIndexOf('.')
+        val base = if (i > 0) filename.substring(0, i) else filename
+        val ext = if (i > 0) filename.substring(i) else ""
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        return "${base}_$stamp$ext"
+    }
+
     /** Download with an in-app progress row. */
     private fun downloadFile(url: String, filename: String) {
-        val stream = openDownloadStream(filename)
+        val name = uniqueFilename(filename)
+        val stream = openDownloadStream(name)
         if (stream == null) {
             toast("无法打开存放目录，请到设置里重新选择")
             return
@@ -527,8 +562,8 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 4 }
             setPadding(0, 0, 0, 4)
         }
-        val name = TextView(this).apply {
-            text = filename
+        val label = TextView(this).apply {
+            text = name
             textSize = 12f
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
@@ -537,7 +572,7 @@ class MainActivity : AppCompatActivity() {
             max = 100
         }
         val pct = TextView(this).apply { textSize = 12f }
-        row.addView(name)
+        row.addView(label)
         row.addView(bar)
         row.addView(pct)
         resultBox.addView(row)
@@ -552,8 +587,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 pct.text = "完成"
-                addHistory(filename, currentSaveDirDisplay(), size)
-                toast("已保存：$filename")
+                addHistory(name, currentSaveDirDisplay(), size)
+                toast("已保存：$name")
             } catch (e: Exception) {
                 runOnUiThread {
                     pct.text = "失败"
